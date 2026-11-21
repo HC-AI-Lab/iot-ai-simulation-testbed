@@ -1,0 +1,25 @@
+run:
+  id: native
+  notes: "Native RPL (MRHOF): agent never assigns a parent"
+  policy: native
+
+features:
+  all: false
+
+  # LINK
+  etx:  true
+  rssi:  false
+  pfi:  false
+
+  # NODE
+  re:  false
+  qo:  false
+  mpiq:  false
+  qlr:  false
+  si:  false
+  cc:  false
+
+  # NETWORK
+  hc:  false
+  str:  false
+  sr:  false

@@ -120,7 +120,7 @@ function loadMaskYaml(path){
   }
 
   var cfg = {
-    run:{ id:"unspecified", notes:"" },
+    run:{ id:"unspecified", notes:"", policy:"agent" },
     features:{
       all:false,
       // LINK
@@ -160,6 +160,7 @@ function loadMaskYaml(path){
     if(section==="run"){
       if(key==="id") cfg.run.id = ""+val;
       if(key==="notes") cfg.run.notes = ""+val;
+      if(key==="policy") cfg.run.policy = (""+val).toLowerCase();
     }
     else if(section==="features"){
       if(cfg.features.hasOwnProperty(key)) cfg.features[key] = !!val;
@@ -512,6 +513,9 @@ function decideAndSetParentFor(mote){
   var mid = mote.getID();
   if(mid===1) return;
 
+  // native: never assign a parent, so RPL's own objective function (MRHOF) decides
+  if(POLICY==="native"){ setInt8(mote,"agent_waiting",0); return; }
+
   var nn = getInt80(mote, "status_num_neighbors");
   if(nn<=0){ setInt8(mote,"agent_waiting",0); return; }
 
@@ -556,16 +560,19 @@ function decideAndSetParentFor(mote){
   totalDecisions++;
   decisionsByNode[mid] = (decisionsByNode[mid] || 0) + 1;
 
-  var choice = agent.decide(
-      mid,
-      mats.SArr,
-      Java.to(valid,"boolean[]"),
-      ctrs,
-      Java.to(candIds,"int[]"),
-      mats.hcArr,
-      mats.reArr,
-      mats.qoArr
-  );
+  // random: uniform choice among the same candidates the agent would see
+  var choice = (POLICY==="random")
+      ? POLICY_RNG.nextInt(candIds.length)
+      : agent.decide(
+          mid,
+          mats.SArr,
+          Java.to(valid,"boolean[]"),
+          ctrs,
+          Java.to(candIds,"int[]"),
+          mats.hcArr,
+          mats.reArr,
+          mats.qoArr
+        );
 
   var idx = (typeof choice==="number") ? (choice|0) : 0;
 
@@ -617,6 +624,16 @@ var mask = cfg ? buildMaskFromConfig(cfg)
                          "boolean[]");
 
 var agent = new Agent(K, mask, INIT_ENERGY);
+
+// Parent-selection policy: agent (default), native (RPL/MRHOF only), random
+var POLICY = (cfg && cfg.run.policy) ? cfg.run.policy : "agent";
+if(POLICY!=="agent" && POLICY!=="native" && POLICY!=="random"){
+  log.log("POLICY: unknown '" + POLICY + "', using agent\n");
+  POLICY = "agent";
+}
+var _seedEnv = java.lang.System.getenv("AGENT_SEED");
+var POLICY_RNG = new java.util.Random((_seedEnv !== null && (""+_seedEnv).trim().length > 0) ? parseInt(""+_seedEnv) : 12345);
+log.log("POLICY=" + POLICY + "\n");
 
 TIMEOUT(6000000, log.testOK());
 
