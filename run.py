@@ -86,6 +86,9 @@ class RunnerConfig:
     int_range: Optional[float]
     rx_success: Optional[float]
     tx_success: Optional[float]
+    agent_load: Optional[Path]
+    agent_save_dir: Optional[Path]
+    agent_freeze: bool
     gradle_user_home: Optional[Path]
     jobs: int
     work_root: Path
@@ -235,6 +238,9 @@ def config_to_dict(cfg: RunnerConfig) -> Dict[str, Any]:
         "int_range": cfg.int_range,
         "rx_success": cfg.rx_success,
         "tx_success": cfg.tx_success,
+        "agent_load": str(cfg.agent_load) if cfg.agent_load is not None else None,
+        "agent_save_dir": str(cfg.agent_save_dir) if cfg.agent_save_dir is not None else None,
+        "agent_freeze": cfg.agent_freeze,
         "gradle_user_home": str(cfg.gradle_user_home) if cfg.gradle_user_home is not None else None,
         "jobs": cfg.jobs,
         "work_root": str(cfg.work_root),
@@ -336,6 +342,9 @@ def config_from_dict(d: Dict[str, Any]) -> RunnerConfig:
         int_range=(float(d["int_range"]) if d.get("int_range") is not None else None),
         rx_success=(float(d["rx_success"]) if d.get("rx_success") is not None else None),
         tx_success=(float(d["tx_success"]) if d.get("tx_success") is not None else None),
+        agent_load=(Path(str(d["agent_load"])) if d.get("agent_load") else None),
+        agent_save_dir=(Path(str(d["agent_save_dir"])) if d.get("agent_save_dir") else None),
+        agent_freeze=bool(d.get("agent_freeze", False)),
         gradle_user_home=(Path(str(gradle_user_home_val)).resolve() if gradle_user_home_val else None),
         jobs=max(1, int(d.get("jobs", 1))),
         work_root=Path(str(d.get("work_root", "testbed/_work"))).resolve(),
@@ -525,6 +534,10 @@ def run_meta_matches(cfg: RunnerConfig, mask: MaskSpec, n: int, ppm: int, topo: 
             return False
         if want is not None and got is not None and abs(want - got) > 1e-12:
             return False
+    if bool(meta.get("agent_freeze", False)) != cfg.agent_freeze:
+        return False
+    if (meta.get("agent_load") or None) != (str(cfg.agent_load) if cfg.agent_load is not None else None):
+        return False
     return True
 
 
@@ -867,6 +880,14 @@ def run_block(cfg: RunnerConfig, mask: MaskSpec, n: int, ppm: int, topo: str, se
         })
         if cfg.gradle_user_home is not None:
             env["GRADLE_USER_HOME"] = str(cfg.gradle_user_home.resolve())
+        agent_save_path = None
+        if cfg.agent_load is not None:
+            env["AGENT_LOAD_PATH"] = str(cfg.agent_load)
+        if cfg.agent_save_dir is not None:
+            agent_save_path = cfg.agent_save_dir / f"{mask.name}_N{n}_PPM{ppm}_topo{topo}_seed{seed}.zip"
+            env["AGENT_SAVE_PATH"] = str(agent_save_path)
+        if cfg.agent_freeze:
+            env["AGENT_FREEZE"] = "1"
         if cfg.tx_range is not None: env["TX_RANGE"] = str(cfg.tx_range)
         if cfg.int_range is not None: env["INT_RANGE"] = str(cfg.int_range)
 
@@ -883,6 +904,9 @@ def run_block(cfg: RunnerConfig, mask: MaskSpec, n: int, ppm: int, topo: str, se
             "tx_range": cfg.tx_range, "int_range": cfg.int_range,
             "rx_success": cfg.rx_success, "tx_success": cfg.tx_success,
             "cooja_seed": cooja_seed,
+            "agent_load": str(cfg.agent_load) if cfg.agent_load is not None else None,
+            "agent_save_path": str(agent_save_path) if agent_save_path is not None else None,
+            "agent_freeze": cfg.agent_freeze,
             "mask_name": mask.name, "mask_file": str(mask.file),
             "mask_enabled": read_mask_enabled(mask.file),
             "ararl_dir": str(cfg.ararl_dir.resolve()),
@@ -1001,6 +1025,12 @@ def parse_args() -> RunnerConfig:
                     help="UDGM success_ratio_rx (0-1): reception probability falls with distance")
     ap.add_argument("--tx-success", type=float, default=None,
                     help="UDGM success_ratio_tx (0-1)")
+    ap.add_argument("--agent-load", type=Path, default=None,
+                    help="Start the agent from saved weights (.zip)")
+    ap.add_argument("--agent-save-dir", type=Path, default=None,
+                    help="Save the agent's weights after every phase into this directory")
+    ap.add_argument("--agent-freeze", action="store_true",
+                    help="No exploration and no training (evaluate a saved policy)")
     ap.add_argument("--gradle-user-home", type=Path, default=None,
                     help="Gradle user home/cache path. Default: inherit environment (recommended with Docker volume).")
     ap.add_argument("--jobs", type=int, default=0, help="Max concurrent runs. 0 = auto (use 80%% of allowed cores)")
@@ -1015,6 +1045,10 @@ def parse_args() -> RunnerConfig:
                     help="Lines from end of runner.log to print on non-zero exit. 0 = print full file.")
 
     a = ap.parse_args()
+    if a.agent_freeze and a.agent_load is None:
+        ap.error("--agent-freeze needs --agent-load (freezing untrained weights evaluates nothing)")
+    if a.agent_load is not None and not a.agent_load.is_file():
+        ap.error(f"--agent-load file not found: {a.agent_load}")
 
     logs_dir_resolved = a.logs_dir.resolve()
     ck_path = checkpoint_path_for(logs_dir_resolved)
@@ -1086,6 +1120,9 @@ def parse_args() -> RunnerConfig:
         int_range=a.int_range,
         rx_success=a.rx_success,
         tx_success=a.tx_success,
+        agent_load=(a.agent_load.resolve() if a.agent_load else None),
+        agent_save_dir=(a.agent_save_dir.resolve() if a.agent_save_dir else None),
+        agent_freeze=a.agent_freeze,
         gradle_user_home=(a.gradle_user_home.resolve() if a.gradle_user_home else None),
         jobs=jobs,
         work_root=a.work_root.resolve(),

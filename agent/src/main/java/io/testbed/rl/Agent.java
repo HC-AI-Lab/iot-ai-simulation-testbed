@@ -16,6 +16,7 @@ import org.nd4j.linalg.activations.Activation;
 import org.nd4j.linalg.api.ndarray.INDArray;
 import org.nd4j.linalg.dataset.MultiDataSet;
 import org.nd4j.linalg.factory.Nd4j;
+import org.deeplearning4j.util.ModelSerializer;
 import org.nd4j.linalg.learning.config.Adam;
 import org.nd4j.linalg.lossfunctions.LossFunctions;
 
@@ -188,6 +189,17 @@ public class Agent implements Serializable {
     private final ComputationGraph online;
     private final ComputationGraph target;
 
+    // Train in simulation, then deploy: AGENT_LOAD_PATH restores weights,
+    // AGENT_FREEZE=1 disables exploration and training, AGENT_SAVE_PATH
+    // writes the online network after every phase.
+    private final String savePath = envOrNull("AGENT_SAVE_PATH");
+    private final boolean frozen = "1".equals(envOrNull("AGENT_FREEZE"));
+
+    private static String envOrNull(String name) {
+        String v = System.getenv(name);
+        return (v == null || v.trim().isEmpty()) ? null : v.trim();
+    }
+
     private static final double HOP_NORM = 16.0;
     private static final double EPS = 1e-9;
 
@@ -209,7 +221,25 @@ public class Agent implements Serializable {
         this.target = buildGraph(k);
         this.online.init();
         this.target.init();
+
+        String loadPath = envOrNull("AGENT_LOAD_PATH");
+        if (loadPath != null) {
+            try {
+                ComputationGraph saved = ModelSerializer.restoreComputationGraph(new File(loadPath), false);
+                online.setParams(saved.params());
+            } catch (Exception e) {
+                throw new RuntimeException("Cannot load agent weights from " + loadPath, e);
+            }
+            log("LOADED weights from " + loadPath);
+        }
         syncTarget();
+
+        if (frozen) {
+            epsilonStart = 0.0;
+            epsilonEnd = 0.0;
+            epsilon = 0.0;
+            log("FROZEN: no exploration, no training");
+        }
 
         log("INIT Agent: K=" + k + " Factive=" + Factive);
 		log("EPS sched: start=" + epsilonStart + " end=" + epsilonEnd + " anneal=" + epsilonAnneal);
@@ -320,7 +350,8 @@ public class Agent implements Serializable {
     // -------------------------------------------------------------------
     public synchronized void endPhase() {
 
-        if (!replay.isEmpty()) trainOneBatch();
+        if (!frozen && !replay.isEmpty()) trainOneBatch();
+        if (savePath != null) save(savePath);
 
         logPolicyEvidenceSummary();
         resetPolicyEvidence();
@@ -334,8 +365,25 @@ public class Agent implements Serializable {
                 * Math.min(1.0, (double) phase / betaAnneal);
     }
 
+    // Write the online network; temp file + rename so a reader never sees a partial file.
+    public synchronized void save(String path) {
+        try {
+            File out = new File(path);
+            File dir = out.getAbsoluteFile().getParentFile();
+            if (dir != null) dir.mkdirs();
+            File tmp = new File(out.getAbsolutePath() + ".tmp");
+            ModelSerializer.writeModel(online, tmp, false);
+            if (!tmp.renameTo(out)) {
+                out.delete();
+                if (!tmp.renameTo(out)) throw new IOException("rename failed: " + tmp);
+            }
+        } catch (IOException e) {
+            log("SAVE failed: " + e);
+        }
+    }
+
     // -------------------------------------------------------------------
-    // TRAINING STEP (PER sampling, no IS weighting yet)
+    // TRAINING STEP (PER sampling, IS-weighted loss, Eq. 20-23)
     // -------------------------------------------------------------------
     private void trainOneBatch() {
 
