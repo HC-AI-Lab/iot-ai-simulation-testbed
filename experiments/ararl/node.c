@@ -83,7 +83,6 @@ double   status_str             = 0.0;   /* Stretch of Rank: own rank - best ran
 uint32_t status_qo              = 0;     /* Queue occupancy snapshot (instantaneous) */
 uint32_t status_mpiq            = 0;     /* Max Packets In Queue (windowed peak of status_qo) */
 uint32_t status_sr              = 0;     /* Step of Rank: windowed sum of |rank deltas| */
-uint8_t  status_global_stop     = 0;     /* set by simulation.js to stop all nodes */
 
 /* Windowed counters -- reset every METRIC_WINDOW_S so QLR/PFI/SI/MPIQ/SR reflect
  * recent conditions instead of a lifetime-since-boot average. Separate from the
@@ -126,8 +125,7 @@ static uint8_t nn_max = 0;
 typedef enum {
   END_NONE   = 0,
   END_ENERGY = 1,
-  END_TIME   = 2,
-  END_GLOBAL = 3
+  END_TIME   = 2
 } end_reason_t;
 
 // Must match the struct in sink.c
@@ -197,11 +195,6 @@ static void update_energy(void) {
     NETSTACK_MAC.off();
     NETSTACK_RADIO.off();
   }
-}
-
-static inline void apply_global_stop_if_needed(void) {
-  (void)status_global_stop;
-  return;
 }
 
 /* ============================================================
@@ -274,11 +267,9 @@ static void enforce_agent_parent_if_needed(void) {
  * PACKET SNIFFERS — QLR, PFI
  * ============================================================*/
 static void sniff_input(void) {
-  apply_global_stop_if_needed();
 }
 
 static void sniff_output(int mac_status) {
-  apply_global_stop_if_needed();
   if(mote_dead) return;
   enforce_agent_parent_if_needed();
   unsigned parent_id = get_parent_id();
@@ -501,7 +492,6 @@ static void refresh_status(void)
  * APP I/O
  * ============================================================*/
 static void send_a_packet(struct simple_udp_connection *udp_conn) {
-  apply_global_stop_if_needed();
   if(mote_dead) return;	
 	
   uip_ipaddr_t dest_ipaddr;
@@ -532,7 +522,6 @@ static const char *end_reason_str(end_reason_t r) {
   switch(r) {
     case END_ENERGY: return "energy";
     case END_TIME:   return "time";
-    case END_GLOBAL: return "global_stop";
     default:         return "none";
   }
 }
@@ -615,7 +604,6 @@ PROCESS_THREAD(packet_generator_process, ev, data)
   etimer_set(&gen_timer, exp_interval());
 
   while(1) {
-    apply_global_stop_if_needed();
 
     /* If dead, exit immediately (do not wait for timer) */
     if(mote_dead) {
@@ -625,7 +613,6 @@ PROCESS_THREAD(packet_generator_process, ev, data)
 
     PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&gen_timer));
 
-    apply_global_stop_if_needed();
 
     /* termination checks after wake-up */
     if(mote_dead || is_simulation_time_over()) {
@@ -653,7 +640,6 @@ PROCESS_THREAD(status_refresher_process, ev, data)
   etimer_set(&t, CLOCK_SECOND);
 
   while(1) {
-    apply_global_stop_if_needed();
 
     /* If dead or sim-time over, exit immediately */
     if(mote_dead || is_simulation_time_over()) {
@@ -663,7 +649,6 @@ PROCESS_THREAD(status_refresher_process, ev, data)
 
     PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&t));
 
-    apply_global_stop_if_needed();
 
     /* Death/time-over can occur while waiting; re-check before work */
     if(mote_dead || is_simulation_time_over()) {
