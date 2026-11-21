@@ -84,6 +84,8 @@ class RunnerConfig:
     traffic_seeds: List[int]
     tx_range: Optional[float]
     int_range: Optional[float]
+    rx_success: Optional[float]
+    tx_success: Optional[float]
     gradle_user_home: Optional[Path]
     jobs: int
     work_root: Path
@@ -231,6 +233,8 @@ def config_to_dict(cfg: RunnerConfig) -> Dict[str, Any]:
         "traffic_seeds": cfg.traffic_seeds,
         "tx_range": cfg.tx_range,
         "int_range": cfg.int_range,
+        "rx_success": cfg.rx_success,
+        "tx_success": cfg.tx_success,
         "gradle_user_home": str(cfg.gradle_user_home) if cfg.gradle_user_home is not None else None,
         "jobs": cfg.jobs,
         "work_root": str(cfg.work_root),
@@ -330,6 +334,8 @@ def config_from_dict(d: Dict[str, Any]) -> RunnerConfig:
         traffic_seeds=traffic_seeds,
         tx_range=(float(d["tx_range"]) if d.get("tx_range") is not None else None),
         int_range=(float(d["int_range"]) if d.get("int_range") is not None else None),
+        rx_success=(float(d["rx_success"]) if d.get("rx_success") is not None else None),
+        tx_success=(float(d["tx_success"]) if d.get("tx_success") is not None else None),
         gradle_user_home=(Path(str(gradle_user_home_val)).resolve() if gradle_user_home_val else None),
         jobs=max(1, int(d.get("jobs", 1))),
         work_root=Path(str(d.get("work_root", "testbed/_work"))).resolve(),
@@ -513,7 +519,35 @@ def run_meta_matches(cfg: RunnerConfig, mask: MaskSpec, n: int, ppm: int, topo: 
         return False
     if cfg.int_range is not None and int_m is not None and abs(cfg.int_range - int_m) > 1e-12:
         return False
+    for key in ("rx_success", "tx_success"):
+        want, got = getattr(cfg, key), _to_float(meta.get(key))
+        if (want is None) != (got is None):
+            return False
+        if want is not None and got is not None and abs(want - got) > 1e-12:
+            return False
     return True
+
+
+def cooja_seed_for(cfg: "RunnerConfig", topo: str, traffic_seed: int) -> int:
+    """Cooja random seed for one run: distinct per topology and traffic seed, reproducible."""
+    return cfg.sim_seed + 1000 * traffic_seed + int(topo)
+
+
+def patch_csc(path: Path, seed: int, cfg: "RunnerConfig") -> None:
+    """Write the run's seed and radio settings into the copied .csc (Cooja reads only the file)."""
+    text = path.read_text()
+    def put(tag: str, value) -> None:
+        nonlocal text
+        new, n = re.subn(rf"<{tag}>[^<]*</{tag}>", f"<{tag}>{value}</{tag}>", text)
+        if n == 0:
+            raise ValueError(f"{path}: <{tag}> not found")
+        text = new
+    put("randomseed", seed)
+    if cfg.tx_range is not None: put("transmitting_range", cfg.tx_range)
+    if cfg.int_range is not None: put("interference_range", cfg.int_range)
+    if cfg.rx_success is not None: put("success_ratio_rx", cfg.rx_success)
+    if cfg.tx_success is not None: put("success_ratio_tx", cfg.tx_success)
+    path.write_text(text)
 
 # ------------------------------ CPU / jobs auto-detection ------------------------------ #
 
@@ -804,6 +838,8 @@ def run_block(cfg: RunnerConfig, mask: MaskSpec, n: int, ppm: int, topo: str, se
 
         # Drop scenario files into workspace
         shutil.copy2(csc_src, work_dir / "simulation.csc")
+        cooja_seed = cooja_seed_for(cfg, topo, seed)
+        patch_csc(work_dir / "simulation.csc", cooja_seed, cfg)
         shutil.copy2(pos_src, work_dir / "positions-simulation.h")
         shutil.copy2(mk_src,  work_dir / "Makefile")
 
@@ -845,6 +881,8 @@ def run_block(cfg: RunnerConfig, mask: MaskSpec, n: int, ppm: int, topo: str, se
             "sim_seed": cfg.sim_seed, "agent_seed": cfg.agent_seed,
             "duration_sf": cfg.duration_sf, "warmup_sf": cfg.warmup_sf,
             "tx_range": cfg.tx_range, "int_range": cfg.int_range,
+            "rx_success": cfg.rx_success, "tx_success": cfg.tx_success,
+            "cooja_seed": cooja_seed,
             "mask_name": mask.name, "mask_file": str(mask.file),
             "mask_enabled": read_mask_enabled(mask.file),
             "ararl_dir": str(cfg.ararl_dir.resolve()),
@@ -959,6 +997,10 @@ def parse_args() -> RunnerConfig:
                             help="Number of traffic seeds to generate as 1..N")
     ap.add_argument("--tx-range", type=float, default=None)
     ap.add_argument("--int-range", type=float, default=None)
+    ap.add_argument("--rx-success", type=float, default=None,
+                    help="UDGM success_ratio_rx (0-1): reception probability falls with distance")
+    ap.add_argument("--tx-success", type=float, default=None,
+                    help="UDGM success_ratio_tx (0-1)")
     ap.add_argument("--gradle-user-home", type=Path, default=None,
                     help="Gradle user home/cache path. Default: inherit environment (recommended with Docker volume).")
     ap.add_argument("--jobs", type=int, default=0, help="Max concurrent runs. 0 = auto (use 80%% of allowed cores)")
@@ -1042,6 +1084,8 @@ def parse_args() -> RunnerConfig:
         traffic_seeds=traffic_seeds,
         tx_range=a.tx_range,
         int_range=a.int_range,
+        rx_success=a.rx_success,
+        tx_success=a.tx_success,
         gradle_user_home=(a.gradle_user_home.resolve() if a.gradle_user_home else None),
         jobs=jobs,
         work_root=a.work_root.resolve(),
