@@ -21,6 +21,12 @@ fi
 echo "[INFO] Copying jar to $COOJA_LIB_DIR..."
 cp "$JAR" "$COOJA_LIB_DIR/rl-agent-all.jar"
 
+# Record which commit the jar was built from (and whether agent/ had local changes)
+COMMIT=$(git -C /workspace rev-parse HEAD 2>/dev/null || echo unknown)
+DIRTY=$(git -C /workspace status --porcelain -- agent 2>/dev/null | head -1)
+echo "$COMMIT${DIRTY:+ (agent/ modified)}" > "$COOJA_LIB_DIR/rl-agent-all.jar.built-from-commit"
+
 # Step 4: Confirm
 echo "[SUCCESS] RL Agent jar built and placed at:"
 ls -lh "$COOJA_LIB_DIR/rl-agent-all.jar"
+echo "[INFO] Built from: $(cat "$COOJA_LIB_DIR/rl-agent-all.jar.built-from-commit")"
