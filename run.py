@@ -738,17 +738,19 @@ class AggregatedMetrics:
     delay_mean: Optional[float]=None; delay_std: Optional[float]=None; delay_min: Optional[float]=None; delay_max: Optional[float]=None
     nlt_mean: Optional[float]=None; nlt_std: Optional[float]=None; nlt_min: Optional[float]=None; nlt_max: Optional[float]=None
     prr_mean: Optional[float]=None; prr_std: Optional[float]=None; prr_min: Optional[float]=None; prr_max: Optional[float]=None
+    epp_mean: Optional[float]=None; epp_std: Optional[float]=None; epp_min: Optional[float]=None; epp_max: Optional[float]=None
     run_count: int = 0; valid_runs: int = 0
 
 def aggregate_metrics(items: List[Optional[RunMetrics]]) -> AggregatedMetrics:
     agg = AggregatedMetrics()
-    vals_delay: List[float]=[]; vals_nlt: List[float]=[]; vals_prr: List[float]=[]
+    vals_delay: List[float]=[]; vals_nlt: List[float]=[]; vals_prr: List[float]=[]; vals_epp: List[float]=[]
     agg.run_count = len(items); agg.valid_runs = len([x for x in items if x is not None])
     for m in items:
         if m is None: continue
         vals_delay.extend(m.delay_latency)
         if m.nlt is not None: vals_nlt.append(m.nlt)
         if m.prr is not None: vals_prr.append(m.prr)
+        if m.total_recv > 0 and m.radio_energy_j > 0: vals_epp.append(m.radio_energy_j / m.total_recv)
     if vals_delay:
         agg.delay_mean = statistics.mean(vals_delay)
         agg.delay_std  = statistics.stdev(vals_delay) if len(vals_delay)>1 else 0.0
@@ -761,6 +763,10 @@ def aggregate_metrics(items: List[Optional[RunMetrics]]) -> AggregatedMetrics:
         agg.prr_mean = statistics.mean(vals_prr)
         agg.prr_std  = statistics.stdev(vals_prr) if len(vals_prr)>1 else 0.0
         agg.prr_min, agg.prr_max = min(vals_prr), max(vals_prr)
+    if vals_epp:
+        agg.epp_mean = statistics.mean(vals_epp)
+        agg.epp_std  = statistics.stdev(vals_epp) if len(vals_epp)>1 else 0.0
+        agg.epp_min, agg.epp_max = min(vals_epp), max(vals_epp)
     return agg
 
 def write_aggregated_csv(agg: AggregatedMetrics, out_csv: Path) -> None:
@@ -771,6 +777,7 @@ def write_aggregated_csv(agg: AggregatedMetrics, out_csv: Path) -> None:
         if agg.delay_mean is not None: w.writerow(['Delay', f'{agg.delay_mean:.2f}', f'{agg.delay_std:.2f}', f'{agg.delay_min:.2f}', f'{agg.delay_max:.2f}', 'ms'])
         if agg.nlt_mean is not None: w.writerow(['NLT', f'{agg.nlt_mean:.2f}', f'{agg.nlt_std:.2f}', f'{agg.nlt_min:.2f}', f'{agg.nlt_max:.2f}', 'ms'])
         if agg.prr_mean is not None: w.writerow(['PRR', f'{agg.prr_mean:.4f}', f'{agg.prr_std:.4f}', f'{agg.prr_min:.4f}', f'{agg.prr_max:.4f}', 'ratio'])
+        if agg.epp_mean is not None: w.writerow(['EPP', f'{agg.epp_mean:.6f}', f'{agg.epp_std:.6f}', f'{agg.epp_min:.6f}', f'{agg.epp_max:.6f}', 'J/delivered packet'])
         w.writerow([]); w.writerow(['Runs', agg.run_count, 'Valid', agg.valid_runs, '', ''])
 
 def write_aggregated_json(agg: AggregatedMetrics, out_json: Path) -> None:
@@ -779,6 +786,7 @@ def write_aggregated_json(agg: AggregatedMetrics, out_json: Path) -> None:
     if agg.delay_mean is not None: data["metrics"]["Delay"]={"mean":agg.delay_mean,"std":agg.delay_std,"min":agg.delay_min,"max":agg.delay_max,"unit":"ms"}
     if agg.nlt_mean is not None: data["metrics"]["NLT"]={"mean":agg.nlt_mean,"std":agg.nlt_std,"min":agg.nlt_min,"max":agg.nlt_max,"unit":"ms"}
     if agg.prr_mean is not None: data["metrics"]["PRR"]={"mean":agg.prr_mean,"std":agg.prr_std,"min":agg.prr_min,"max":agg.prr_max,"unit":"ratio"}
+    if agg.epp_mean is not None: data["metrics"]["EPP"]={"mean":agg.epp_mean,"std":agg.epp_std,"min":agg.epp_min,"max":agg.epp_max,"unit":"J/delivered packet"}
     out_json.write_text(json.dumps(data, indent=2), encoding='utf-8')
 
 def append_run_summary_row(

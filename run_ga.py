@@ -92,6 +92,9 @@ class GAConfig:
 
     # Fitness
     w_nlt: float
+    w_epp: float
+    epp_floor: float
+    epp_ceiling: float
     w_prr: float
     w_dly: float
     delay_scale_ms: float
@@ -307,8 +310,14 @@ def parse_args() -> GAConfig:
     ap.add_argument("--allow-empty-mask", action="store_true", help="Allow evaluating empty submask")
 
     # Default weights: NLT 50%, PRR 25%, Delay 25%.
-    ap.add_argument("--w-nlt", type=float, default=0.50)
-    ap.add_argument("--w-prr", type=float, default=0.25)
+    ap.add_argument("--w-nlt", type=float, default=0.0)
+    ap.add_argument("--w-epp", type=float, default=0.25,
+                    help="Weight of energy per delivered packet (lower is better)")
+    ap.add_argument("--epp-floor", type=float, default=None,
+                    help="EPP (J/packet) scored 1.0; set from a pilot at the search load")
+    ap.add_argument("--epp-ceiling", type=float, default=None,
+                    help="EPP (J/packet) scored 0.0; set from a pilot at the search load")
+    ap.add_argument("--w-prr", type=float, default=0.50)
     ap.add_argument("--w-dly", type=float, default=0.25)
     ap.add_argument("--delay-scale-ms", type=float, default=1000.0)
     ap.add_argument("--prr-min", type=float, default=0.85)
@@ -392,6 +401,9 @@ def parse_args() -> GAConfig:
         random_seed=a.random_seed,
         allow_empty_mask=a.allow_empty_mask,
         w_nlt=a.w_nlt,
+        w_epp=a.w_epp,
+        epp_floor=(a.epp_floor if a.epp_floor is not None else 0.0),
+        epp_ceiling=(a.epp_ceiling if a.epp_ceiling is not None else 0.0),
         w_prr=a.w_prr,
         w_dly=a.w_dly,
         delay_scale_ms=a.delay_scale_ms,
@@ -541,7 +553,13 @@ def compute_fitness(
         else:
             delay_score = math.exp(-max(0.0, float(delay_raw)) / delay_scale)
 
-        score = (cfg.w_prr * prr_norm) + (cfg.w_nlt * nlt_norm) + (cfg.w_dly * delay_score)
+        epp_raw = sc.get("epp")
+        if epp_raw is None or cfg.epp_ceiling <= cfg.epp_floor:
+            epp_score = 0.0
+        else:
+            epp_score = min(1.0, max(0.0, (cfg.epp_ceiling - float(epp_raw)) / (cfg.epp_ceiling - cfg.epp_floor)))
+
+        score = (cfg.w_prr * prr_norm) + (cfg.w_nlt * nlt_norm) + (cfg.w_dly * delay_score) + (cfg.w_epp * epp_score)
         per_s_scores.append(score)
         prr_shortfalls.append(max(0.0, cfg.prr_min - prr_norm))
 
@@ -672,6 +690,7 @@ def collect_scenarios_for_mask(cfg: GAConfig, logs_dir: Path, mid: str) -> List[
                     "prr": _metric_mean(obj, "PRR"),
                     "nlt": _metric_mean(obj, "NLT"),
                     "delay": _metric_mean(obj, "Delay"),
+                    "epp": _metric_mean(obj, "EPP"),
                     "runs_total": _runs_count(obj, "total"),
                     "runs_valid": _runs_count(obj, "valid"),
                     "path": str(jpath),
@@ -698,7 +717,8 @@ def cache_meta(cfg: GAConfig) -> Dict:
         "agent_seed": cfg.agent_seed,
         "tx_range": cfg.tx_range,
         "int_range": cfg.int_range,
-        "weights": {"w_nlt": cfg.w_nlt, "w_prr": cfg.w_prr, "w_dly": cfg.w_dly},
+        "weights": {"w_nlt": cfg.w_nlt, "w_prr": cfg.w_prr, "w_dly": cfg.w_dly, "w_epp": cfg.w_epp,
+                    "epp_floor": cfg.epp_floor, "epp_ceiling": cfg.epp_ceiling},
         "delay_scale_ms": cfg.delay_scale_ms,
         "prr_min": cfg.prr_min,
         "lambda_stability": cfg.lambda_stability,
@@ -995,7 +1015,10 @@ def main() -> None:
 
     print(f"[INFO] Searchable features ({len(cfg.search_space.search_features)}): {cfg.search_space.search_features}")
     print(f"[INFO] GA population={cfg.population}, generations={cfg.generations}, jobs={cfg.jobs}")
-    print(f"[INFO] Fitness weights: NLT={cfg.w_nlt}, PRR={cfg.w_prr}, Delay={cfg.w_dly}")
+    print(f"[INFO] Fitness weights: PRR={cfg.w_prr}, Delay={cfg.w_dly}, EPP={cfg.w_epp} "
+          f"(floor={cfg.epp_floor}, ceiling={cfg.epp_ceiling}), NLT={cfg.w_nlt}")
+    if cfg.w_epp > 0 and cfg.epp_ceiling <= cfg.epp_floor:
+        sys.exit("[FATAL] --w-epp > 0 needs --epp-floor < --epp-ceiling (set them from a pilot)")
 
     cache_path = cfg.ga_out / "cache.json"
     history_path = cfg.ga_out / "ga_history.csv"
