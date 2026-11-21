@@ -47,7 +47,7 @@
 
 #define SIM_END_MS       5500000UL   // total runtime in ms (e.g. 5000s = ~83 min)with 10% margin for wrapup
 
-#define INIT_ENERGY_J   2000.0
+#define INIT_ENERGY_J   30780.0   /* 2 x 1.5 V x 2.85 Ah, as node.c */
 
 uint32_t status_gen_count       = 0;
 uint32_t status_fwd_count       = 0;

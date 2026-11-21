@@ -20,6 +20,7 @@
 #include "positions-simulation.h"
 #include "random.h"
 #include "sys/log.h"
+#include "sys/energest.h"
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -44,13 +45,17 @@
 #define UDP_SERVER_PORT  5678
 #define SIM_END_MS       5000000UL
 
-/* ==== Energy Model ==== */
-#define INIT_ENERGY_J   2000.0
-#define E_ELEC          50e-9
-#define EPS_FS          10e-12
-#define EPS_MP          10e-12
-// 64-byte payload: 128 bytes exceeds the 802.15.4 frame and forces 6LoWPAN fragmentation
-#define PKT_BITS       (64*8)
+/* ==== Energy model ====
+ * Radio energy from Energest time in LISTEN and TRANSMIT, using Tmote Sky
+ * datasheet currents (typical, MCU on): radio RX 21.8 mA, radio TX 19.5 mA.
+ * CPU is not charged: Cooja native motes never enter LPM, so Energest CPU
+ * time is not meaningful here. Battery: 2 x AA, as on the Tmote Sky. */
+#define SUPPLY_V        3.0
+#define I_LISTEN_A      0.0218
+#define I_TX_A          0.0195
+#ifndef INIT_ENERGY_J
+#define INIT_ENERGY_J   30780.0   /* 2 x 1.5 V x 2.85 Ah */
+#endif
 
 /* ==== Parent table ==== */
 #define MAX_PARENTS_FOR_AGENT 4
@@ -138,6 +143,8 @@ typedef struct {
   uint32_t fwd_count;
   uint32_t q_loss_count;
   double   residual_energy;
+  double   radio_listen_s;
+  double   radio_tx_s;
   end_reason_t end_reason;
   uint32_t end_time_ms;
   uint32_t ppm;
@@ -151,6 +158,8 @@ static mote_state_t state = {
   .fwd_count = 0,
   .q_loss_count = 0,
   .residual_energy = INIT_ENERGY_J,
+  .radio_listen_s = 0.0,
+  .radio_tx_s = 0.0,
   .end_reason = END_NONE,
   .end_time_ms = 0,
   .ppm = (SEND_INTERVAL_MS > 0) ?
@@ -162,25 +171,14 @@ static mote_state_t state = {
 /* ============================================================
  * ENERGY HELPERS
  * ============================================================*/
-static inline double distance_nodes(unsigned id1, unsigned id2) {
-  double dx = node_pos_x[id1] - node_pos_x[id2];
-  double dy = node_pos_y[id1] - node_pos_y[id2];
-  return sqrt(dx*dx + dy*dy);
-}
-
-static inline double tx_energy(double d, uint32_t bits) {
-  double dth = sqrt(EPS_FS / EPS_MP);
-  return (bits * (E_ELEC + (d <= dth ? EPS_FS*d*d : EPS_MP*d*d*d*d)));
-}
-
-static inline double rx_energy(uint32_t bits) {
-  return bits * E_ELEC;
-}
-
-static inline void consume_energy(double dj) {
+static void update_energy(void) {
   if(mote_dead) return;
 
-  state.residual_energy -= dj;
+  energest_flush();
+  state.radio_listen_s = (double)energest_type_time(ENERGEST_TYPE_LISTEN) / ENERGEST_SECOND;
+  state.radio_tx_s     = (double)energest_type_time(ENERGEST_TYPE_TRANSMIT) / ENERGEST_SECOND;
+  state.residual_energy = INIT_ENERGY_J -
+    SUPPLY_V * (I_LISTEN_A * state.radio_listen_s + I_TX_A * state.radio_tx_s);
 
   if(state.residual_energy <= 0) {
     state.residual_energy = 0;
@@ -271,27 +269,19 @@ static void enforce_agent_parent_if_needed(void) {
 
 
 /* ============================================================
- * PACKET SNIFFERS — QLR, ENERGY, PFI
+ * PACKET SNIFFERS — QLR, PFI
  * ============================================================*/
 static void sniff_input(void) {
   apply_global_stop_if_needed();
-  if(mote_dead) return;
-  uint16_t len = packetbuf_datalen();
-  if(len) consume_energy(rx_energy(len*8));
 }
 
 static void sniff_output(int mac_status) {
   apply_global_stop_if_needed();
   if(mote_dead) return;
   enforce_agent_parent_if_needed();
-  uint16_t len = packetbuf_datalen();
   unsigned parent_id = get_parent_id();
 
   if(parent_id < 256) parent_tx_attempts[parent_id]++;
-
-  double d = 0.0;
-  if(parent_id != (unsigned)-1)
-    d = distance_nodes(node_id, parent_id);
 
   switch(mac_status) {
     case MAC_TX_QUEUE_FULL:
@@ -301,13 +291,11 @@ static void sniff_output(int mac_status) {
 
     case MAC_TX_OK:
       if(parent_id < 256) parent_tx_ok[parent_id]++;
-      if(len) consume_energy(tx_energy(d, len*8));
       state.fwd_count++;
       window_fwd_count++;
       return;
 
     default:
-      if(len) consume_energy(tx_energy(d, len*8));
       return;
   }
 }
@@ -416,6 +404,8 @@ clear:
  * ============================================================*/
 static void refresh_status(void)
 {
+  update_energy();
+
   /* raw */
   status_gen_count       = state.gen_count;
   status_fwd_count       = state.fwd_count;
@@ -546,7 +536,7 @@ static void wrapup(void) {
 	wrapup_done = 1;
 	LOG_INFO("WRAPUP node_id=%u reason=%s end_ms=%"PRIu32" "
          "Gen=%"PRIu32" Fwd=%"PRIu32" QLoss=%"PRIu32" qsize=%"PRIu32" "
-         "residual=%.6fJ ppm=%"PRIu32" parent=%u switches=%"PRIu32" ever_joined_dodag=%"PRIu32" nn_max=%"PRIu32"\n",
+         "residual=%.6fJ ListenS=%.3f TxS=%.3f ppm=%"PRIu32" parent=%u switches=%"PRIu32" ever_joined_dodag=%"PRIu32" nn_max=%"PRIu32"\n",
          node_id,
          end_reason_str(state.end_reason),
          state.end_time_ms,
@@ -555,6 +545,8 @@ static void wrapup(void) {
          state.q_loss_count,
          state.qsize,
          state.residual_energy,
+         state.radio_listen_s,
+         state.radio_tx_s,
          state.ppm,
          state.last_parent_id,
          state.parent_switches,

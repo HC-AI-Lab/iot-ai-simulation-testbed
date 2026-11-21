@@ -5,7 +5,7 @@ var ByteOrder  = Java.type('java.nio.ByteOrder');
 
 // === Constants ===
 var K = 4;
-var INIT_ENERGY = 2000.0;
+var INIT_ENERGY = 30780.0;   // 2 x AA, must match INIT_ENERGY_J in node.c
 var MASK_PATH = java.lang.System.getenv("MASK_FILE");
 if(MASK_PATH === null || (""+MASK_PATH).trim().length === 0) {
   MASK_PATH = "/workspace/masks/baseline/etx.yaml";

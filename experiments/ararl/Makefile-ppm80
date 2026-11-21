@@ -6,6 +6,7 @@ CONTIKI = /workspace/contiki-ng
 
 CFLAGS += -DSEND_INTERVAL_MS=750   # 80 PPM (default)
 CFLAGS += -DQUEUEBUF_CONF_NUM=8
+CFLAGS += -DENERGEST_CONF_ON=1
 
 LDLIBS += -lm
 
