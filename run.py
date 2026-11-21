@@ -602,6 +602,9 @@ class RunMetrics:
     total_gen: int = 0
     total_fwd: int = 0
     total_recv: int = 0
+    total_noroute: int = 0                                   # scheduled with no route (counted in total_gen)
+    radio_energy_j: float = 0.0                              # sum over nodes, Energest x Tmote Sky currents
+    max_node_energy_j: float = 0.0                           # hottest node
     node_count: int = 0
 
 def parse_log(log_path: Path) -> Optional[RunMetrics]:
@@ -632,11 +635,23 @@ def parse_log(log_path: Path) -> Optional[RunMetrics]:
                         val = int(gg.group(1))
                         node_data[nid]['gen'] = val
                         m.total_gen += val
+                    nr = re.search(r'NoRoute=(\d+)', line)
+                    if nr:
+                        val = int(nr.group(1))
+                        node_data[nid]['noroute'] = val
+                        m.total_noroute += val
                     fw = re.search(r'Fwd=(\d+)', line)
                     if fw:
                         val = int(fw.group(1))
                         node_data[nid]['fwd'] = val
                         m.total_fwd += val
+                    ls = re.search(r'ListenS=(\d+(?:\.\d+)?)', line)
+                    ts = re.search(r'TxS=(\d+(?:\.\d+)?)', line)
+                    if ls and ts:
+                        ej = 3.0 * (0.0218 * float(ls.group(1)) + 0.0195 * float(ts.group(1)))
+                        node_data[nid]['energy_j'] = ej
+                        m.radio_energy_j += ej
+                        m.max_node_energy_j = max(m.max_node_energy_j, ej)
                     ql = re.search(r'QLoss=(\d+)', line)
                     if ql:
                         val = int(ql.group(1))

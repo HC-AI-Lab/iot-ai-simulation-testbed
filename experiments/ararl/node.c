@@ -142,6 +142,7 @@ typedef struct {
   uint32_t gen_count;
   uint32_t fwd_count;
   uint32_t q_loss_count;
+  uint32_t noroute_count;
   double   residual_energy;
   double   radio_listen_s;
   double   radio_tx_s;
@@ -157,6 +158,7 @@ static mote_state_t state = {
   .gen_count = 0,
   .fwd_count = 0,
   .q_loss_count = 0,
+  .noroute_count = 0,
   .residual_energy = INIT_ENERGY_J,
   .radio_listen_s = 0.0,
   .radio_tx_s = 0.0,
@@ -504,9 +506,13 @@ static void send_a_packet(struct simple_udp_connection *udp_conn) {
 	
   uip_ipaddr_t dest_ipaddr;
 
+  /* A packet scheduled while the node has no route is generated and lost */
   if(!NETSTACK_ROUTING.node_is_reachable() ||
-     !NETSTACK_ROUTING.get_root_ipaddr(&dest_ipaddr))
+     !NETSTACK_ROUTING.get_root_ipaddr(&dest_ipaddr)) {
+    state.gen_count++;
+    state.noroute_count++;
     return;
+  }
 
   enforce_agent_parent_if_needed();
 
@@ -535,12 +541,13 @@ static void wrapup(void) {
 	if(wrapup_done) return;
 	wrapup_done = 1;
 	LOG_INFO("WRAPUP node_id=%u reason=%s end_ms=%"PRIu32" "
-         "Gen=%"PRIu32" Fwd=%"PRIu32" QLoss=%"PRIu32" qsize=%"PRIu32" "
+         "Gen=%"PRIu32" NoRoute=%"PRIu32" Fwd=%"PRIu32" QLoss=%"PRIu32" qsize=%"PRIu32" "
          "residual=%.6fJ ListenS=%.3f TxS=%.3f ppm=%"PRIu32" parent=%u switches=%"PRIu32" ever_joined_dodag=%"PRIu32" nn_max=%"PRIu32"\n",
          node_id,
          end_reason_str(state.end_reason),
          state.end_time_ms,
          state.gen_count,
+         state.noroute_count,
          state.fwd_count,
          state.q_loss_count,
          state.qsize,
