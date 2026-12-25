@@ -617,9 +617,22 @@ def pos_header_for(ararl_dir: Path, nodes: int, topo_id: str) -> Path:
     raise FileNotFoundError(f"Positions header not found for N{nodes}, topo {topo_id}: {p} or {p_single}")
 
 def makefile_for_ppm(ararl_dir: Path, ppm: int) -> Path:
+    """Makefile for a traffic rate; generated from Makefile-ppm120 when the rate has none."""
     p = ararl_dir / f"Makefile-ppm{ppm}"
-    if not p.is_file():
+    if p.is_file():
+        return p
+    template = ararl_dir / "Makefile-ppm120"
+    if ppm <= 0 or not template.is_file():
         raise FileNotFoundError(f"Makefile for ppm {ppm} not found: {p}")
+    interval_ms = round(60000 / ppm)
+    text, n = re.subn(r"^CFLAGS \+= -DSEND_INTERVAL_MS=\d+.*$",
+                      f"CFLAGS += -DSEND_INTERVAL_MS={interval_ms}  # {ppm} PPM",
+                      template.read_text(), flags=re.M)
+    if n != 1:
+        raise ValueError(f"{template}: SEND_INTERVAL_MS line not found")
+    tmp = p.with_suffix(f".tmp{os.getpid()}")
+    tmp.write_text(text)
+    tmp.replace(p)
     return p
 
 # ------------------------------ Health check ------------------------------ #
