@@ -1168,6 +1168,10 @@ def main() -> None:
     ensure_dir(cfg.work_root)
 
     # Prepare all tasks
+    # Create any missing Makefile-ppmN once, before parallel tasks copy the experiment folder
+    if not cfg.dry_run:
+        for ppm in cfg.ppms:
+            makefile_for_ppm(cfg.ararl_dir, ppm)
     tasks = build_tasks(cfg)
     total_tasks = len(tasks)
     mask_by_name = {m.name: m for m in cfg.masks}
