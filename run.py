@@ -630,9 +630,11 @@ def makefile_for_ppm(ararl_dir: Path, ppm: int) -> Path:
                       template.read_text(), flags=re.M)
     if n != 1:
         raise ValueError(f"{template}: SEND_INTERVAL_MS line not found")
-    tmp = p.with_suffix(f".tmp{os.getpid()}")
-    tmp.write_text(text)
-    tmp.replace(p)
+    import tempfile
+    fd, tmp = tempfile.mkstemp(dir=ararl_dir, prefix=f".Makefile-ppm{ppm}.")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, p)
     return p
 
 # ------------------------------ Health check ------------------------------ #
