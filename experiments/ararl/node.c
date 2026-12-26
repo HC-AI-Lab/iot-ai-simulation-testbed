@@ -54,7 +54,7 @@
 #define I_LISTEN_A      0.0218
 #define I_TX_A          0.0195
 #ifndef INIT_ENERGY_J
-#define INIT_ENERGY_J   30780.0   /* 2 x 1.5 V x 2.85 Ah */
+#define INIT_ENERGY_J   26600.0   /* 2 x AA (Energizer E91): 3,694 mWh per cell at ~33 mW to 0.8 V */
 #endif
 
 /* ==== Parent table ==== */
