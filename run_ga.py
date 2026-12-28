@@ -312,11 +312,11 @@ def parse_args() -> GAConfig:
     # Default weights: NLT 50%, PRR 25%, Delay 25%.
     ap.add_argument("--w-nlt", type=float, default=0.0)
     ap.add_argument("--w-epp", type=float, default=0.25,
-                    help="Weight of energy per delivered packet (lower is better)")
+                    help="Weight of TX energy per delivered packet (lower is better)")
     ap.add_argument("--epp-floor", type=float, default=None,
-                    help="EPP (J/packet) scored 1.0; set from a pilot at the search load")
+                    help="TX energy per delivered packet (J) scored 1.0; set from a pilot at the search load")
     ap.add_argument("--epp-ceiling", type=float, default=None,
-                    help="EPP (J/packet) scored 0.0; set from a pilot at the search load")
+                    help="TX energy per delivered packet (J) scored 0.0; set from a pilot at the search load")
     ap.add_argument("--w-prr", type=float, default=0.50)
     ap.add_argument("--w-dly", type=float, default=0.25)
     ap.add_argument("--delay-scale-ms", type=float, default=1000.0)
@@ -690,7 +690,7 @@ def collect_scenarios_for_mask(cfg: GAConfig, logs_dir: Path, mid: str) -> List[
                     "prr": _metric_mean(obj, "PRR"),
                     "nlt": _metric_mean(obj, "NLT"),
                     "delay": _metric_mean(obj, "Delay"),
-                    "epp": _metric_mean(obj, "EPP"),
+                    "epp": _metric_mean(obj, "TXEPP"),
                     "runs_total": _runs_count(obj, "total"),
                     "runs_valid": _runs_count(obj, "valid"),
                     "path": str(jpath),

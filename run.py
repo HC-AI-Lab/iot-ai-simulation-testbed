@@ -667,6 +667,7 @@ class RunMetrics:
     total_noroute: int = 0                                   # scheduled with no route (counted in total_gen)
     radio_energy_j: float = 0.0                              # sum over nodes, Energest x Tmote Sky currents
     max_node_energy_j: float = 0.0                           # hottest node
+    tx_energy_j: float = 0.0                                 # sum over nodes, TX share only
     node_count: int = 0
 
 def parse_log(log_path: Path) -> Optional[RunMetrics]:
@@ -713,6 +714,7 @@ def parse_log(log_path: Path) -> Optional[RunMetrics]:
                         ej = 3.0 * (0.0218 * float(ls.group(1)) + 0.0195 * float(ts.group(1)))
                         node_data[nid]['energy_j'] = ej
                         m.radio_energy_j += ej
+                        m.tx_energy_j += 3.0 * 0.0195 * float(ts.group(1))
                         m.max_node_energy_j = max(m.max_node_energy_j, ej)
                     ql = re.search(r'QLoss=(\d+)', line)
                     if ql:
@@ -754,11 +756,12 @@ class AggregatedMetrics:
     nlt_mean: Optional[float]=None; nlt_std: Optional[float]=None; nlt_min: Optional[float]=None; nlt_max: Optional[float]=None
     prr_mean: Optional[float]=None; prr_std: Optional[float]=None; prr_min: Optional[float]=None; prr_max: Optional[float]=None
     epp_mean: Optional[float]=None; epp_std: Optional[float]=None; epp_min: Optional[float]=None; epp_max: Optional[float]=None
+    txepp_mean: Optional[float]=None; txepp_std: Optional[float]=None; txepp_min: Optional[float]=None; txepp_max: Optional[float]=None
     run_count: int = 0; valid_runs: int = 0
 
 def aggregate_metrics(items: List[Optional[RunMetrics]]) -> AggregatedMetrics:
     agg = AggregatedMetrics()
-    vals_delay: List[float]=[]; vals_nlt: List[float]=[]; vals_prr: List[float]=[]; vals_epp: List[float]=[]
+    vals_delay: List[float]=[]; vals_nlt: List[float]=[]; vals_prr: List[float]=[]; vals_epp: List[float]=[]; vals_txepp: List[float]=[]
     agg.run_count = len(items); agg.valid_runs = len([x for x in items if x is not None])
     for m in items:
         if m is None: continue
@@ -766,6 +769,7 @@ def aggregate_metrics(items: List[Optional[RunMetrics]]) -> AggregatedMetrics:
         if m.nlt is not None: vals_nlt.append(m.nlt)
         if m.prr is not None: vals_prr.append(m.prr)
         if m.total_recv > 0 and m.radio_energy_j > 0: vals_epp.append(m.radio_energy_j / m.total_recv)
+        if m.total_recv > 0 and m.tx_energy_j > 0: vals_txepp.append(m.tx_energy_j / m.total_recv)
     if vals_delay:
         agg.delay_mean = statistics.mean(vals_delay)
         agg.delay_std  = statistics.stdev(vals_delay) if len(vals_delay)>1 else 0.0
@@ -782,6 +786,10 @@ def aggregate_metrics(items: List[Optional[RunMetrics]]) -> AggregatedMetrics:
         agg.epp_mean = statistics.mean(vals_epp)
         agg.epp_std  = statistics.stdev(vals_epp) if len(vals_epp)>1 else 0.0
         agg.epp_min, agg.epp_max = min(vals_epp), max(vals_epp)
+    if vals_txepp:
+        agg.txepp_mean = statistics.mean(vals_txepp)
+        agg.txepp_std  = statistics.stdev(vals_txepp) if len(vals_txepp)>1 else 0.0
+        agg.txepp_min, agg.txepp_max = min(vals_txepp), max(vals_txepp)
     return agg
 
 def write_aggregated_csv(agg: AggregatedMetrics, out_csv: Path) -> None:
@@ -793,6 +801,7 @@ def write_aggregated_csv(agg: AggregatedMetrics, out_csv: Path) -> None:
         if agg.nlt_mean is not None: w.writerow(['NLT', f'{agg.nlt_mean:.2f}', f'{agg.nlt_std:.2f}', f'{agg.nlt_min:.2f}', f'{agg.nlt_max:.2f}', 'ms'])
         if agg.prr_mean is not None: w.writerow(['PRR', f'{agg.prr_mean:.4f}', f'{agg.prr_std:.4f}', f'{agg.prr_min:.4f}', f'{agg.prr_max:.4f}', 'ratio'])
         if agg.epp_mean is not None: w.writerow(['EPP', f'{agg.epp_mean:.6f}', f'{agg.epp_std:.6f}', f'{agg.epp_min:.6f}', f'{agg.epp_max:.6f}', 'J/delivered packet'])
+        if agg.txepp_mean is not None: w.writerow(['TXEPP', f'{agg.txepp_mean:.6f}', f'{agg.txepp_std:.6f}', f'{agg.txepp_min:.6f}', f'{agg.txepp_max:.6f}', 'TX J/delivered packet'])
         w.writerow([]); w.writerow(['Runs', agg.run_count, 'Valid', agg.valid_runs, '', ''])
 
 def write_aggregated_json(agg: AggregatedMetrics, out_json: Path) -> None:
@@ -802,6 +811,7 @@ def write_aggregated_json(agg: AggregatedMetrics, out_json: Path) -> None:
     if agg.nlt_mean is not None: data["metrics"]["NLT"]={"mean":agg.nlt_mean,"std":agg.nlt_std,"min":agg.nlt_min,"max":agg.nlt_max,"unit":"ms"}
     if agg.prr_mean is not None: data["metrics"]["PRR"]={"mean":agg.prr_mean,"std":agg.prr_std,"min":agg.prr_min,"max":agg.prr_max,"unit":"ratio"}
     if agg.epp_mean is not None: data["metrics"]["EPP"]={"mean":agg.epp_mean,"std":agg.epp_std,"min":agg.epp_min,"max":agg.epp_max,"unit":"J/delivered packet"}
+    if agg.txepp_mean is not None: data["metrics"]["TXEPP"]={"mean":agg.txepp_mean,"std":agg.txepp_std,"min":agg.txepp_min,"max":agg.txepp_max,"unit":"TX J/delivered packet"}
     out_json.write_text(json.dumps(data, indent=2), encoding='utf-8')
 
 def append_run_summary_row(
