@@ -88,19 +88,29 @@ wrapup(void) {
   LOG_INFO("WRAPUP sink end_ms=%"PRIu32"\n",
            (uint32_t)(clock_time() * 1000UL / CLOCK_SECOND));
 
+  uint32_t total = 0;
   for(uint16_t i = 2; i <= NUM_NODES; i++) {
-    if(stats[i].recv_count > 0) {
-      uint32_t avg_latency = (stats[i].latency_count > 0) ?
-        (uint32_t)(stats[i].total_latency / stats[i].latency_count) : 0;
-      LOG_INFO("SINK_SUMMARY node=%u Recv=%"PRIu32
-               " AvgDelay=%ums MinDelay=%ums MaxDelay=%ums\n",
-               i, stats[i].recv_count,
-               avg_latency,
-               stats[i].min_latency,
-               stats[i].max_latency);
-    } else {
-      LOG_INFO("SINK_SUMMARY node=%u Recv=0\n", i);
-    }
+    total += stats[i].recv_count;
+  }
+  LOG_INFO("SINK_TOTAL Recv=%"PRIu32" nodes=%u\n", total, (unsigned)(NUM_NODES - 1));
+}
+
+/* One summary line per node. Printing all of them in one burst overflows
+ * the serial output and the last lines are lost, so the server process
+ * prints them one at a time with a short pause in between. */
+static void
+print_node_summary(uint16_t i) {
+  if(stats[i].recv_count > 0) {
+    uint32_t avg_latency = (stats[i].latency_count > 0) ?
+      (uint32_t)(stats[i].total_latency / stats[i].latency_count) : 0;
+    LOG_INFO("SINK_SUMMARY node=%u Recv=%"PRIu32
+             " AvgDelay=%ums MinDelay=%ums MaxDelay=%ums\n",
+             i, stats[i].recv_count,
+             avg_latency,
+             stats[i].min_latency,
+             stats[i].max_latency);
+  } else {
+    LOG_INFO("SINK_SUMMARY node=%u Recv=0\n", i);
   }
 }
 
@@ -159,6 +169,7 @@ AUTOSTART_PROCESSES(&udp_server_process, &endphase_process);
 PROCESS_THREAD(udp_server_process, ev, data)
 {
   static struct etimer t;
+  static uint16_t node_i;
   PROCESS_BEGIN();
   // Init stats
   for(int i = 0; i <= NUM_NODES; i++) {
@@ -173,18 +184,17 @@ PROCESS_THREAD(udp_server_process, ev, data)
   /* Initialize UDP connection */
   simple_udp_register(&udp_conn, UDP_SERVER_PORT, NULL,
                       UDP_CLIENT_PORT, udp_rx_callback);
-  while(1) {
-    if(should_sink_stop()) {
-      wrapup();
-      PROCESS_EXIT();
-    }
+  while(!should_sink_stop()) {
     etimer_set(&t, CLOCK_SECOND); // check every 1s of sim time
     PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&t));
-	if(should_sink_stop()) {
-      wrapup();
-      PROCESS_EXIT();
-    }
-}
+  }
+  wrapup();
+  for(node_i = 2; node_i <= NUM_NODES; node_i++) {
+    print_node_summary(node_i);
+    etimer_set(&t, CLOCK_SECOND / 8);
+    PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&t));
+  }
+  LOG_INFO("SINK_SUMMARY_DONE\n");
   PROCESS_END();
 }
 /*---------------------------------------------------------------------------*/
